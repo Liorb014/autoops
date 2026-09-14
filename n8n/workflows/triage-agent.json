@@ -1,0 +1,67 @@
+{
+  "name": "AutoOps - Triage Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "incident-webhook",
+        "responseMode": "lastNode"
+      },
+      "name": "Incident Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a Triage Agent for an incident response platform. Given the incident title \"{{$json.title}}\" and description \"{{$json.description}}\", classify its severity as one of: low, medium, high, critical. Also write a one-sentence summary of likely root cause. Respond ONLY as JSON: {\"severity\": \"...\", \"summary\": \"...\"}",
+        "options": {}
+      },
+      "name": "AI Agent - Classify",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://backend:8000/incidents/{{$('Incident Webhook').item.json.incident_id}}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "severity", "value": "={{ JSON.parse($json.output).severity }}" },
+            { "name": "status", "value": "triaged" }
+          ]
+        }
+      },
+      "name": "Update Incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://backend:8000/incidents/{{$('Incident Webhook').item.json.incident_id}}/actions",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "agent_name", "value": "triage-agent" },
+            { "name": "action_type", "value": "classify" },
+            { "name": "details", "value": "={{ JSON.parse($json.output).summary }}" }
+          ]
+        }
+      },
+      "name": "Log Agent Action",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Incident Webhook": { "main": [[{ "node": "AI Agent - Classify", "type": "main", "index": 0 }]] },
+    "AI Agent - Classify": { "main": [[{ "node": "Update Incident", "type": "main", "index": 0 }]] },
+    "Update Incident": { "main": [[{ "node": "Log Agent Action", "type": "main", "index": 0 }]] }
+  }
+}

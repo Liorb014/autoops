@@ -1,0 +1,147 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: autoops
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ["alertmanager:9093"]
+    rule_files:
+      - "/etc/prometheus/alerts.yml"
+    scrape_configs:
+      - job_name: "autoops-backend"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["backend:8000"]
+  alerts.yml: |
+    groups:
+      - name: autoops-alerts
+        rules:
+          - alert: InstanceDown
+            expr: up == 0
+            for: 30s
+            labels:
+              severity: critical
+            annotations:
+              summary: "{{ $labels.job }} instance {{ $labels.instance }} is down"
+              description: "Prometheus has not been able to scrape {{ $labels.instance }} for over 30s."
+          - alert: BackendHighErrorRate
+            expr: |
+              sum(rate(http_requests_total{job="autoops-backend", status=~"5.."}[2m]))
+              /
+              sum(rate(http_requests_total{job="autoops-backend"}[2m]))
+              > 0.05
+            for: 1m
+            labels:
+              severity: high
+            annotations:
+              summary: "AutoOps backend 5xx error rate above 5%"
+              description: "More than 5% of requests to the backend have returned 5xx responses over the last 2 minutes."
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: autoops
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 1m
+    route:
+      receiver: "n8n-monitor-agent"
+      group_by: ["alertname"]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 15m
+    receivers:
+      - name: "n8n-monitor-agent"
+        webhook_configs:
+          - url: "http://n8n:5678/webhook/alertmanager-webhook"
+            send_resolved: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: autoops
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:latest
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: autoops
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - port: 9090
+      targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: autoops
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:latest
+          args: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+          ports:
+            - containerPort: 9093
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: autoops
+spec:
+  selector:
+    app: alertmanager
+  ports:
+    - port: 9093
+      targetPort: 9093

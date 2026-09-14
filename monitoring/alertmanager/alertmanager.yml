@@ -1,0 +1,17 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  receiver: "n8n-monitor-agent"
+  group_by: ["alertname"]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 15m
+
+receivers:
+  - name: "n8n-monitor-agent"
+    webhook_configs:
+      # send_resolved lets the Monitor Agent auto-close incidents whose
+      # underlying alert has cleared, instead of leaving them open forever.
+      - url: "http://n8n:5678/webhook/alertmanager-webhook"
+        send_resolved: true

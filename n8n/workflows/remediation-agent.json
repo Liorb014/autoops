@@ -1,0 +1,90 @@
+{
+  "name": "AutoOps - Remediation Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "remediate-webhook",
+        "responseMode": "lastNode"
+      },
+      "name": "Triaged Incident Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "leftValue": "={{$json.title}}",
+              "rightValue": "CPU",
+              "operator": { "type": "string", "operation": "contains" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "name": "Is Known Pattern?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=http://kubernetes.default.svc/api/v1/namespaces/autoops/pods/{{$json.pod_name}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "note": "Uses the n8n-agent ServiceAccount token mounted in-cluster (scoped Role: get/list/delete pods only)."
+      },
+      "name": "Restart Pod (Known Fix)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 220]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://backend:8000/incidents/{{$json.incident_id}}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [{ "name": "status", "value": "escalated" }]
+        }
+      },
+      "name": "Escalate to Human",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://backend:8000/incidents/{{$json.incident_id}}/actions",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "agent_name", "value": "remediation-agent" },
+            { "name": "action_type", "value": "restart_pod" },
+            { "name": "details", "value": "Auto-restarted pod due to known CPU pattern" }
+          ]
+        }
+      },
+      "name": "Log Remediation Action",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 220]
+    }
+  ],
+  "connections": {
+    "Triaged Incident Webhook": { "main": [[{ "node": "Is Known Pattern?", "type": "main", "index": 0 }]] },
+    "Is Known Pattern?": {
+      "main": [
+        [{ "node": "Restart Pod (Known Fix)", "type": "main", "index": 0 }],
+        [{ "node": "Escalate to Human", "type": "main", "index": 0 }]
+      ]
+    },
+    "Restart Pod (Known Fix)": { "main": [[{ "node": "Log Remediation Action", "type": "main", "index": 0 }]] }
+  }
+}

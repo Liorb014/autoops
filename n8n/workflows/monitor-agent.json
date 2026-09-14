@@ -1,0 +1,190 @@
+{
+  "name": "AutoOps - Monitor Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alertmanager-webhook",
+        "responseMode": "lastNode"
+      },
+      "name": "Alertmanager Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "notes": "Alertmanager POSTs { receiver, status, alerts: [...] }. See monitoring/alertmanager/alertmanager.yml."
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "body.alerts",
+        "options": {}
+      },
+      "name": "Split Alerts",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://backend:8000/incidents/by-fingerprint/{{$json.fingerprint}}",
+        "options": { "ignoreHttpStatusErrors": true }
+      },
+      "name": "Check Existing Incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 300],
+      "notes": "404 = no incident yet for this alert fingerprint. 200 = one already exists."
+    },
+    {
+      "parameters": {
+        "jsCode": "const alert = $('Split Alerts').item.json;\nconst lookup = $json;\nconst incidentExists = lookup.detail !== 'No incident with that fingerprint';\n\nlet action;\nif (alert.status === 'firing' && !incidentExists) {\n  action = 'create';\n} else if (alert.status === 'resolved' && incidentExists) {\n  action = 'resolve';\n} else {\n  action = 'noop';\n}\n\nreturn [{\n  json: {\n    action,\n    alert,\n    existing_incident_id: incidentExists ? lookup.id : null,\n  }\n}];"
+      },
+      "name": "Decide Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.action}}",
+                    "rightValue": "create",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.action}}",
+                    "rightValue": "resolve",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "resolve"
+            }
+          ]
+        },
+        "fallbackOutput": "noop"
+      },
+      "name": "Route by Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const map = { critical: 'critical', high: 'high', warning: 'medium', medium: 'medium', low: 'low', info: 'low' };\nconst alert = $json.alert;\nreturn [{\n  json: {\n    source: 'prometheus',\n    title: alert.labels.alertname,\n    description: alert.annotations?.description || alert.annotations?.summary || '',\n    severity: map[alert.labels.severity] || 'medium',\n    fingerprint: alert.fingerprint,\n  }\n}];"
+      },
+      "name": "Build Incident Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 140]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:8000/incidents/",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "source", "value": "={{$json.source}}" },
+            { "name": "title", "value": "={{$json.title}}" },
+            { "name": "description", "value": "={{$json.description}}" },
+            { "name": "severity", "value": "={{$json.severity}}" },
+            { "name": "fingerprint", "value": "={{$json.fingerprint}}" }
+          ]
+        }
+      },
+      "name": "Create Incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 140]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://backend:8000/incidents/{{$json.id}}/actions",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "agent_name", "value": "monitor-agent" },
+            { "name": "action_type", "value": "detect" },
+            { "name": "details", "value": "={{'Detected via Prometheus alert: ' + $json.title}}" }
+          ]
+        }
+      },
+      "name": "Log Detection",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1780, 140]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/incident-webhook",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "incident_id", "value": "={{$json.id}}" },
+            { "name": "title", "value": "={{$json.title}}" },
+            { "name": "description", "value": "={{$json.description}}" }
+          ]
+        }
+      },
+      "name": "Hand Off to Triage Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2000, 140],
+      "notes": "Calls the AutoOps - Triage Agent workflow's webhook (triage-agent.json) so severity gets refined by the LLM."
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://backend:8000/incidents/{{$json.existing_incident_id}}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [{ "name": "status", "value": "resolved" }]
+        }
+      },
+      "name": "Auto-Resolve Incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {},
+      "name": "No Action Needed",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1340, 460]
+    }
+  ],
+  "connections": {
+    "Alertmanager Webhook": { "main": [[{ "node": "Split Alerts", "type": "main", "index": 0 }]] },
+    "Split Alerts": { "main": [[{ "node": "Check Existing Incident", "type": "main", "index": 0 }]] },
+    "Check Existing Incident": { "main": [[{ "node": "Decide Action", "type": "main", "index": 0 }]] },
+    "Decide Action": { "main": [[{ "node": "Route by Action", "type": "main", "index": 0 }]] },
+    "Route by Action": {
+      "main": [
+        [{ "node": "Build Incident Payload", "type": "main", "index": 0 }],
+        [{ "node": "Auto-Resolve Incident", "type": "main", "index": 0 }],
+        [{ "node": "No Action Needed", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Incident Payload": { "main": [[{ "node": "Create Incident", "type": "main", "index": 0 }]] },
+    "Create Incident": { "main": [[{ "node": "Log Detection", "type": "main", "index": 0 }]] },
+    "Log Detection": { "main": [[{ "node": "Hand Off to Triage Agent", "type": "main", "index": 0 }]] }
+  }
+}

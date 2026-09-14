@@ -1,0 +1,44 @@
+groups:
+  - name: autoops-alerts
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} instance {{ $labels.instance }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.instance }} for over 30s."
+
+      - alert: HighCPUUsage
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m])) * 100) > 80
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "High CPU usage on {{ $labels.instance }}"
+          description: "CPU usage on {{ $labels.instance }} has been above 80% for more than 1 minute."
+
+      - alert: BackendHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="autoops-backend", status=~"5.."}[2m]))
+          /
+          sum(rate(http_requests_total{job="autoops-backend"}[2m]))
+          > 0.05
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "AutoOps backend 5xx error rate above 5%"
+          description: "More than 5% of requests to the backend have returned 5xx responses over the last 2 minutes."
+
+      - alert: BackendHighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="autoops-backend"}[5m])) by (le))
+          > 1
+        for: 2m
+        labels:
+          severity: medium
+        annotations:
+          summary: "AutoOps backend p95 latency above 1s"
+          description: "95th percentile request latency has exceeded 1 second for 2 minutes."
