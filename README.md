@@ -9,6 +9,8 @@ Think of it as a small, transparent "AI SRE": agents watch for problems,
 decide what to do, take safe scoped actions, and log everything so a human
 can always see what happened and why.
 
+More of my projects are in [my portfolio](https://liorb014.github.io/).
+
 ## Why this project
 
 Most "AI + Kubernetes" demos are a single chatbot in a pod. AutoOps instead
